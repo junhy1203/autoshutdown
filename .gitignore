@@ -12,6 +12,8 @@ test_update/
 # 기타
 *.log
 .security-build/
+device.json
+schedule_config.json
 
 AndroidApp/
 AndroidWearApp/

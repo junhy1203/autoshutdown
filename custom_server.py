@@ -29,6 +29,9 @@ _pcs = {}
 _admin_connections = set()   # set of websocket objects
 _admin_tokens = {}
 _client_connections = {}     # ws -> { pc_id, ... }
+_owners = {}
+MAX_DEVICES = 512
+MAX_STATUS_BYTES = 64 * 1024
 
 # GUI Log Queue
 _log_queue = []
@@ -95,11 +98,17 @@ def _verify_firebase_token(token):
 def _check_auth(token, expected_role="client"):
     if expected_role not in ('client', 'admin'):
         return False, 'Invalid role'
-    if expected_role == 'client':
-        return True, {'role': 'client'}
+    if not isinstance(token, str) or not token or len(token) > 8192:
+        return False, 'Missing or invalid token'
     decoded, err = _verify_firebase_token(token)
     if not decoded:
         return False, err
+    if expected_role == 'client':
+        pc_id = decoded.get('pc_id')
+        if (not isinstance(pc_id, str) or pc_id == '__ALL__'
+                or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', pc_id)):
+            return False, 'Device claim required'
+        return True, {'role': 'client', 'pc_id': pc_id, 'exp': decoded['exp']}
     email = decoded.get("email", "")
     uid = decoded.get("user_id", decoded.get("sub", ""))
     if not isinstance(uid, str) or not uid or len(uid) > 128 or re.search(r'[.\[\]#$\/\x00-\x1f]', uid):
@@ -141,15 +150,18 @@ async def _broadcast_to_admins(msg_dict):
 
 async def _send_to_client(pc_id, msg_dict):
     payload = json.dumps(msg_dict, ensure_ascii=False)
-    dead = []
-    for ws, info in tuple(_client_connections.items()):
-        if info.get('pc_id') == pc_id:
-            try:
-                await asyncio.wait_for(ws.send(payload), timeout=3)
-            except Exception:
-                dead.append(ws)
-    for ws in dead:
-        _client_connections.pop(ws, None)
+    ws = _owners.get(pc_id)
+    if ws is not None and time.time() < _client_connections[ws]['exp']:
+        try:
+            await asyncio.wait_for(ws.send(payload), timeout=3)
+        except Exception:
+            await ws.close()
+
+
+async def _expire_session(ws, info):
+    while (remaining := info['exp'] - time.time()) > 0:
+        await asyncio.sleep(remaining)
+    await ws.close(code=1008, reason='Token expired')
 
 # websockets 16.x: handler takes ONE argument (the connection)
 async def handler(ws):
@@ -161,6 +173,8 @@ async def handler(ws):
     try:
         # First message must be auth - 10 second timeout
         auth_msg_raw = await asyncio.wait_for(ws.recv(), timeout=10.0)
+        if len(auth_msg_raw) > 16384:
+            return
         auth_msg = json.loads(auth_msg_raw)
         if not isinstance(auth_msg, dict):
             return
@@ -183,19 +197,16 @@ async def handler(ws):
 
         if role == "client":
             pc_id = auth_msg.get("pc_id", "")
-            if not isinstance(pc_id, str) or pc_id == '__ALL__' or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', pc_id):
-                await ws.send(json.dumps({"type": "auth_result", "status": "fail", "reason": "Missing pc_id"}))
+            if pc_id != info['pc_id'] or pc_id in _owners or len(_owners) >= MAX_DEVICES:
+                await ws.send(json.dumps({"type": "auth_result", "status": "fail", "reason": "Device unavailable"}))
                 return
-            _client_connections[ws] = {"pc_id": pc_id}
+            _owners[pc_id] = ws
+            _client_connections[ws] = info
             log(f"✅ Client Connected: {pc_id} ({client_ip})")
         else:
+            log(f"✅ Admin Connected: {user_info.get('email')} ({client_ip})")
             _admin_connections.add(ws)
             _admin_tokens[ws] = token
-            log(f"✅ Admin Connected: {user_info.get('email')} ({client_ip})")
-            # Send current state to newly connected admin
-            await ws.send(json.dumps({"type": "full_state", "data": _pcs}, ensure_ascii=False))
-
-        await ws.send(json.dumps({"type": "auth_result", "status": "success"}))
 
     except asyncio.TimeoutError:
         log(f"Auth Timeout ({client_ip})")
@@ -205,22 +216,42 @@ async def handler(ws):
         return
 
     # Main message loop
+    expiry = asyncio.create_task(_expire_session(ws, user_info))
     try:
+        if role == 'admin':
+            await ws.send(json.dumps({"type": "full_state", "data": _pcs}, ensure_ascii=False))
+        await ws.send(json.dumps({"type": "auth_result", "status": "success"}))
+        next_status = next_renew = 0
         async for message in ws:
             try:
-                data = json.loads(message)
-                if role == 'admin' and time.time() >= user_info['exp']:
+                if time.time() >= user_info['exp']:
                     await ws.close(code=1008, reason='Token expired')
                     break
+                if role == 'client' and (len(message) > MAX_STATUS_BYTES or
+                        isinstance(message, str) and len(message.encode()) > MAX_STATUS_BYTES):
+                    await ws.close(code=1009, reason='Status too large')
+                    break
+                data = json.loads(message)
                 if not isinstance(data, dict):
                     continue
                 msg_type = data.get("type")
 
                 if role == "client":
+                    if msg_type == "renew":
+                        if time.monotonic() < next_renew:
+                            break
+                        valid, renewed = await asyncio.to_thread(_check_auth, data.get('token'), 'client')
+                        if not valid or renewed['pc_id'] != pc_id:
+                            break
+                        user_info.update(renewed)
+                        next_renew = time.monotonic() + 30
                     if msg_type == "status":
+                        if time.monotonic() < next_status:
+                            continue
                         payload = data.get("payload", {})
                         if not isinstance(payload, dict):
                             continue
+                        next_status = time.monotonic() + 0.5
                         _pcs[pc_id] = payload
                         await _broadcast_to_admins({"type": "pc_update", "pc_id": pc_id, "data": payload})
 
@@ -237,15 +268,7 @@ async def handler(ws):
                         cmd_msg = {"type": "command", "action": action, "payload": cmd_payload}
 
                         if target_pc == "__ALL__":
-                            payload_str = json.dumps(cmd_msg, ensure_ascii=False)
-                            dead = []
-                            for c_ws in tuple(_client_connections):
-                                try:
-                                    await asyncio.wait_for(c_ws.send(payload_str), timeout=3)
-                                except Exception:
-                                    dead.append(c_ws)
-                            for c_ws in dead:
-                                _client_connections.pop(c_ws, None)
+                            await asyncio.gather(*(_send_to_client(key, cmd_msg) for key in tuple(_owners)))
                         else:
                             await _send_to_client(target_pc, cmd_msg)
 
@@ -257,12 +280,14 @@ async def handler(ws):
     except Exception as e:
         log(f"WS Error ({client_ip}): {e}")
     finally:
+        expiry.cancel()
         if role == "client" and ws in _client_connections:
             del _client_connections[ws]
+            del _owners[pc_id]
             log(f"❌ Client Disconnected: {pc_id}")
             if pc_id and pc_id in _pcs:
-                _pcs[pc_id]['status'] = 'offline'
-                await _broadcast_to_admins({"type": "pc_update", "pc_id": pc_id, "data": _pcs[pc_id]})
+                _pcs.pop(pc_id)
+                await _broadcast_to_admins({"type": "pc_update", "pc_id": pc_id, "data": {"status": "offline"}})
         elif role == "admin":
             _admin_connections.discard(ws)
             _admin_tokens.pop(ws, None)

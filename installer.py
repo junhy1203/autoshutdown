@@ -173,6 +173,8 @@ class InstallerApp:
         do_startup = self.var_startup.get()
 
         try:
+            from update_files import require_standard_user
+            require_standard_user()
             # 1. 다운로드 URL 조회
             self._set_status("최신 버전 URL 조회 중...", 5)
             dl_url = _fetch_download_url()

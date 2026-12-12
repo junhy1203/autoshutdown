@@ -8,7 +8,8 @@ import getpass
 from security import (protect_password, unprotect_password, store_logon_secret,
                       public_config, remote_config, fresh_command, private_updater_copy, validate_ws_url,
                       validate_download_url, open_remote_url, kill_remote_process)
-from update_files import launch_detached, remove_update_file
+from update_files import launch_detached, remove_update_file, require_standard_user
+from device_auth import device_auth
 
 def _get_encryption_key():
     import uuid
@@ -151,34 +152,33 @@ try:
                 if parsed.scheme != 'https':
                     raise ValueError('Firebase requires HTTPS')
                 if not parsed.path.startswith('/update_info'):
-                    # Registration-free PC endpoints must never receive legacy admin secrets.
                     query = urllib.parse.parse_qs(parsed.query)
-                    query.pop('auth', None)
+                    query['auth'] = [device_auth.token()]
                     url = urllib.parse.urlunsplit(parsed._replace(query=urllib.parse.urlencode(query, doseq=True)))
                 try:
                     if method == 'GET':
-                        res = _global_session.get(url, headers=headers, timeout=timeout, allow_redirects=True)
+                        res = _global_session.get(url, headers=headers, timeout=timeout, allow_redirects=False)
                     elif method == 'PATCH':
-                        res = _global_session.patch(url, data=data, headers=headers, timeout=timeout, allow_redirects=True)
+                        res = _global_session.patch(url, data=data, headers=headers, timeout=timeout, allow_redirects=False)
                     elif method == 'PUT':
-                        res = _global_session.put(url, data=data, headers=headers, timeout=timeout, allow_redirects=True)
+                        res = _global_session.put(url, data=data, headers=headers, timeout=timeout, allow_redirects=False)
                     elif method == 'POST':
-                        res = _global_session.post(url, data=data, headers=headers, timeout=timeout, allow_redirects=True)
+                        res = _global_session.post(url, data=data, headers=headers, timeout=timeout, allow_redirects=False)
                     elif method == 'DELETE':
-                        res = _global_session.delete(url, headers=headers, timeout=timeout, allow_redirects=True)
+                        res = _global_session.delete(url, headers=headers, timeout=timeout, allow_redirects=False)
                     else:
                         return _original_urlopen(url_or_req, *args, **kwargs)
                     
-                    if res.status_code >= 400:
+                    if res.status_code >= 300:
                         from io import BytesIO
-                        raise urllib.error.HTTPError(url, res.status_code, res.reason, res.headers, BytesIO(res.content))
+                        raise urllib.error.HTTPError(url.split('?')[0], res.status_code, res.reason, res.headers, BytesIO(res.content))
                         
                     return MockResponse(res.content, res.status_code, res.headers)
                 except urllib.error.HTTPError:
                     raise
                 except requests.RequestException as e:
                     # Do not repeat the same failing request with another full timeout.
-                    raise urllib.error.URLError(str(e)) from e
+                    raise urllib.error.URLError(type(e).__name__) from None
         return _original_urlopen(url_or_req, *args, **kwargs)
 
     urllib.request.urlopen = _fast_urlopen
@@ -354,7 +354,7 @@ def run_standalone_autologin_gui():
 
     root.mainloop()
 
-CURRENT_VERSION = "1.1.208"
+CURRENT_VERSION = "1.1.209"
 
 try:
     from pycaw.pycaw import AudioUtilities
@@ -371,6 +371,7 @@ CONFIG_FILE = os.path.join(application_path, "schedule_config.json")
 
 
 def hand_off_update(download_url, is_running, args=()):
+    require_standard_user()
     if not getattr(sys, 'frozen', False):
         raise RuntimeError('업데이트는 설치된 실행 파일에서 사용할 수 있습니다.')
     download_url = validate_download_url(download_url)
@@ -681,7 +682,7 @@ def _sync_windows_time():
             pass
     threading.Thread(target=_do_sync, daemon=True).start()
 
-def _take_and_upload_screenshot(central_url, pc_id, db_secret, ssl_context, sct=None, monitor=None, session=None):
+def _take_and_upload_screenshot(central_url, pc_id, ssl_context, sct=None, monitor=None, session=None):
     import base64, io, time
     try:
         w, h = 0, 0
@@ -723,12 +724,10 @@ def _take_and_upload_screenshot(central_url, pc_id, db_secret, ssl_context, sct=
         payload_bytes = payload_str.encode('utf-8')
 
         ss_url = f"{central_url.rstrip('/')}/screenshots/{pc_id}.json"
-        if db_secret:
-            ss_url += f"?auth={db_secret}"
 
         if session is not None:
             # requests.Session: keep-alive TCP 재사용 (TLS 핸드셰이크 생략)
-            session.put(ss_url.split('?')[0], data=payload_bytes,
+            session.put(ss_url, params={'auth': device_auth.token()}, allow_redirects=False, data=payload_bytes,
                         headers={'Content-Type': 'application/json'}, timeout=3)
         else:
             req = urllib.request.Request(ss_url, data=payload_bytes, method="PUT",
@@ -741,7 +740,7 @@ def _take_and_upload_screenshot(central_url, pc_id, db_secret, ssl_context, sct=
 _stream_active = False
 _stream_thread = None
 
-def _start_screen_streaming(central_url, pc_id, db_secret, ssl_context):
+def _start_screen_streaming(central_url, pc_id, ssl_context):
     global _stream_active, _stream_thread
     _stream_active = True
 
@@ -776,8 +775,6 @@ def _start_screen_streaming(central_url, pc_id, db_secret, ssl_context):
             monitor = None
 
         ss_url = f"{central_url.rstrip('/')}/screenshots/{pc_id}.json"
-        if db_secret:
-            ss_url += f"?auth={db_secret}"
 
         # 업로드 큐: 캡처/인코딩과 업로드를 별도 스레드로 분리 (파이프라인)
         upload_q = _queue.Queue(maxsize=2)
@@ -791,7 +788,7 @@ def _start_screen_streaming(central_url, pc_id, db_secret, ssl_context):
                     payload_bytes = item
                     try:
                         if session is not None:
-                            session.put(ss_url.split('?')[0], data=payload_bytes,
+                            session.put(ss_url, params={'auth': device_auth.token()}, allow_redirects=False, data=payload_bytes,
                                         headers={'Content-Type': 'application/json'}, timeout=3)
                         else:
                             req = urllib.request.Request(ss_url, data=payload_bytes, method="PUT",
@@ -1196,8 +1193,8 @@ class AutoShutdownAppV2:
                     connect_kwargs["ssl"] = ssl_context
                     
                 with websockets.sync.client.connect(validate_ws_url(ws_url), max_size=1048576, **connect_kwargs) as ws:
-                    # PC ID로 연결하며 PC별 등록·토큰은 사용하지 않음
-                    auth_msg = {"type": "auth", "role": "client", "pc_id": pc_id}
+                    ws_token = device_auth.token()
+                    auth_msg = {"type": "auth", "role": "client", "pc_id": pc_id, "token": ws_token}
                     ws.send(json.dumps(auth_msg))
                     
                     try:
@@ -1275,9 +1272,9 @@ class AutoShutdownAppV2:
                                                 else:
                                                     os.startfile(file_path)
                                     elif action == 'screenshot':
-                                        threading.Thread(target=_take_and_upload_screenshot, args=(central_url, pc_id, "", ssl_context), daemon=True).start()
+                                        threading.Thread(target=_take_and_upload_screenshot, args=(central_url, pc_id, ssl_context), daemon=True).start()
                                     elif action == 'stream_start':
-                                        _start_screen_streaming(central_url, pc_id, "", ssl_context)
+                                        _start_screen_streaming(central_url, pc_id, ssl_context)
                                     elif action == 'stream_stop':
                                         _stop_screen_streaming()
                                     elif action == 'bring_to_front' and isinstance(message, dict):
@@ -1418,6 +1415,10 @@ class AutoShutdownAppV2:
                         now = time.time()
                         if now - last_status_time > 3.0:
                             last_status_time = now
+                            current_token = device_auth.token()
+                            if current_token != ws_token:
+                                ws.send(json.dumps({"type": "renew", "token": current_token}))
+                                ws_token = current_token
                             
                             # 상태 정보 수집
                             current_vol = 50
@@ -1481,7 +1482,6 @@ class AutoShutdownAppV2:
                     next_str = "오늘 안 함" if next_time == "skip" else "없음"
                 
                 current_cfg = sanitize_rtdb_keys(read_runtime_config())
-                db_secret = current_cfg.get('db_secret', '')  # Firebase DB secret for auth
                 
                 ip = get_local_ip()
                 ssl_context = _global_ssl_context
@@ -1792,7 +1792,6 @@ class AutoShutdownAppV2:
                             if result is not None:
                                 try:
                                     exp_url = f"{central_url.rstrip('/')}/explorer/{pc_id}.json"
-                                    if db_secret: exp_url += f"?auth={db_secret}"
                                     exp_payload = json.dumps(result, ensure_ascii=False).encode('utf-8')
                                     exp_req = urllib.request.Request(exp_url, data=exp_payload, method="PUT", headers={'Content-Type': 'application/json'})
                                     with urllib.request.urlopen(exp_req, timeout=10, context=ssl_context) as _: pass
@@ -1840,7 +1839,7 @@ class AutoShutdownAppV2:
                         elif action == 'screenshot':
                             threading.Thread(
                                 target=_take_and_upload_screenshot,
-                                args=(central_url, pc_id, db_secret, ssl_context),
+                                args=(central_url, pc_id, ssl_context),
                                 daemon=True
                             ).start()
                             cmd_success = True
@@ -1849,7 +1848,7 @@ class AutoShutdownAppV2:
                                 
 
                         elif action == 'stream_start':
-                            _start_screen_streaming(central_url, pc_id, db_secret, ssl_context)
+                            _start_screen_streaming(central_url, pc_id, ssl_context)
                             cmd_success = True
                             if app_instance:
                                 app_instance.root.after(0, lambda: app_instance.add_system_alert("⚡ 실시간 화면 스트리밍 시작됨"))
@@ -3343,8 +3342,8 @@ class HeadlessShutdownApp:
                     connect_kwargs["ssl"] = ssl_context
                     
                 with websockets.sync.client.connect(validate_ws_url(ws_url), max_size=1048576, **connect_kwargs) as ws:
-                    # PC ID로 연결하며 PC별 등록·토큰은 사용하지 않음
-                    auth_msg = {"type": "auth", "role": "client", "pc_id": pc_id}
+                    ws_token = device_auth.token()
+                    auth_msg = {"type": "auth", "role": "client", "pc_id": pc_id, "token": ws_token}
                     ws.send(json.dumps(auth_msg))
                     
                     try:
@@ -3421,9 +3420,9 @@ class HeadlessShutdownApp:
                                                 else:
                                                     os.startfile(file_path)
                                     elif action == 'screenshot':
-                                        threading.Thread(target=_take_and_upload_screenshot, args=(central_url, pc_id, "", ssl_context), daemon=True).start()
+                                        threading.Thread(target=_take_and_upload_screenshot, args=(central_url, pc_id, ssl_context), daemon=True).start()
                                     elif action == 'stream_start':
-                                        _start_screen_streaming(central_url, pc_id, "", ssl_context)
+                                        _start_screen_streaming(central_url, pc_id, ssl_context)
                                     elif action == 'stream_stop':
                                         _stop_screen_streaming()
                                     elif action == 'bring_to_front' and isinstance(message, dict):
@@ -3564,6 +3563,10 @@ class HeadlessShutdownApp:
                         now = time.time()
                         if now - last_status_time > 3.0:
                             last_status_time = now
+                            current_token = device_auth.token()
+                            if current_token != ws_token:
+                                ws.send(json.dumps({"type": "renew", "token": current_token}))
+                                ws_token = current_token
                             
                             # 상태 정보 수집
                             current_vol = 50
@@ -3756,9 +3759,7 @@ class HeadlessShutdownApp:
                                     result = {"path": target_path, "error": str(e), "items": []}
                                 if result is not None:
                                     try:
-                                        db_secret = current_cfg.get('db_secret', '')
                                         exp_url = f"{central_url.rstrip('/')}/explorer/{pc_id}.json"
-                                        if db_secret: exp_url += f"?auth={db_secret}"
                                         exp_payload = json.dumps(result, ensure_ascii=False).encode('utf-8')
                                         exp_req = urllib.request.Request(exp_url, data=exp_payload, method="PUT", headers={'Content-Type': 'application/json'})
                                         with urllib.request.urlopen(exp_req, timeout=10, context=ssl_context) as _: pass
@@ -3790,14 +3791,14 @@ class HeadlessShutdownApp:
                                 _log("Executing: screenshot")
                                 threading.Thread(
                                     target=_take_and_upload_screenshot,
-                                    args=(central_url, pc_id, db_secret, ssl_context),
+                                    args=(central_url, pc_id, ssl_context),
                                     daemon=True
                                 ).start()
                                 cmd_success = True
 
                             elif action == 'stream_start':
                                 _log("Executing: stream_start")
-                                _start_screen_streaming(central_url, pc_id, db_secret, ssl_context)
+                                _start_screen_streaming(central_url, pc_id, ssl_context)
                                 cmd_success = True
                             elif action == 'stream_stop':
                                 _log("Executing: stream_stop")

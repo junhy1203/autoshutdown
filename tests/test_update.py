@@ -14,6 +14,14 @@ URL = 'https://github.com/JunHyuk1203/autoshutdown/releases/download/v1.2.3/auto
 
 
 class TestUpdate(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'nt', 'Windows token')
+    def test_elevated_update_rejected_before_staging(self):
+        with patch('ctypes.windll.shell32.IsUserAnAdmin', return_value=1):
+            with self.assertRaisesRegex(RuntimeError, '관리자'):
+                with update_files.update_lock(self.target):
+                    self.fail('Elevated update accepted')
+        self.assertFalse(self.target.with_suffix('.update.lock').exists())
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

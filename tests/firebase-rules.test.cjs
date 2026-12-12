@@ -12,12 +12,14 @@ function snapshot(value) {
     isNumber: () => typeof value === 'number', hasChildren: keys => keys.every(key => value?.[key] != null) };
 }
 const root = snapshot({ users: { teacher: { approved: true } } });
-function evaluate(expression, auth, vars, value) {
+function evaluate(expression, auth, vars, value, previous, revoked) {
   if (typeof expression === 'boolean') return expression;
-  return Function('auth', 'root', 'newData', '$pc_id', '$uid', '$cmd_id', `return !!(${expression});`)(
-    auth, root, snapshot(value), vars.$pc_id, vars.$uid, vars.$cmd_id);
+  const next = snapshot(value);
+  next.parent = () => ({ parent: () => revoked ? snapshot({users:{teacher:{approved:false}}}) : root });
+  return Function('auth', 'root', 'newData', '$pc_id', '$uid', '$cmd_id', 'data', 'now', `return !!(${expression});`)(
+    auth, root, next, vars.$pc_id, vars.$uid, vars.$cmd_id, snapshot(previous), Date.now());
 }
-function allowed(action, path, auth, value = {}) {
+function allowed(action, path, auth, value = {}, previous, revoked) {
   let node = rules, vars = {};
   if (evaluate(node['.' + action], auth, vars, value)) return true;
   for (const part of path.split('/')) {
@@ -28,7 +30,7 @@ function allowed(action, path, auth, value = {}) {
       vars[key] = part;
       node = node[key];
     }
-    if (node['.' + action] !== undefined && evaluate(node['.' + action], auth, vars, value)) return true;
+    if (node['.' + action] !== undefined && evaluate(node['.' + action], auth, vars, value, previous, revoked)) return true;
   }
   return false;
 }
@@ -38,28 +40,39 @@ for (const path of ['commands/PC_01', 'commands/PC_01/command', 'commands/__ALL_
   check(false, 'write', path, null);
 }
 check(false, 'write', 'update_info', null, null);
-for (const path of ['pcs/PC_01', 'screenshots/PC_01', 'explorer/PC_01', 'explorer_favorites/PC_01']) check(true, 'write', path, null);
-for (const path of ['commands/PC_01', 'commands/PC_01/command', 'commands/__ALL__']) {
-  check(true, 'read', path, null);
-  check(true, 'write', path, null, null);
+for (const path of ['pcs/PC_01', 'screenshots/PC_01', 'explorer/PC_01', 'explorer_favorites/PC_01']) {
+  check(false, 'write', path, null);
+  check(true, 'write', path, device);
+  check(false, 'write', path.replace('01', '02'), device);
 }
+for (const path of ['commands/PC_01', 'commands/PC_01/command', 'commands/__ALL__']) {
+  check(false, 'read', path, null);
+  check(false, 'write', path, null, null);
+}
+const report = {revoked_at:Date.now()/1000, email:teacher.token.email, reason:'test', user_agent:'browser'};
+check(true, 'write', 'security_logs/teacher', teacher, report, null, true);
+check(false, 'write', 'security_logs/teacher', teacher, report);
+check(false, 'write', 'security_logs/teacher', teacher, report, report, true);
+check(false, 'write', 'security_logs/teacher', teacher, null, report, true);
+check(false, 'write', 'security_logs/pending', pending, {...report,email:pending.token.email}, null, true);
+check(true, 'write', 'security_logs/teacher', master, null, report);
 for (const auth of [null, pending]) {
   for (const path of ['pcs', 'screenshots/PC_01', 'explorer/PC_01']) check(false, 'read', path, auth);
 }
 check(true, 'read', 'pcs', teacher);
 check(true, 'read', 'screenshots/PC_01', master);
 check(true, 'read', 'commands/PC_01', device);
-check(true, 'read', 'commands/PC_02', device);
+check(false, 'read', 'commands/PC_02', device);
 check(true, 'read', 'commands/__ALL__', device);
 check(true, 'write', 'pcs/PC_01', device);
-check(true, 'write', 'pcs/PC_02', device);
+check(false, 'write', 'pcs/PC_02', device);
 check(true, 'write', 'pcs/PC_01', teacher);
 check(true, 'write', 'pcs/PC_01', teacher, null);
 check(false, 'write', 'commands/PC_01', device);
 check(true, 'write', 'commands/PC_01', device, null);
 check(true, 'write', 'commands/PC_01/id', device, null);
-check(true, 'write', 'commands/PC_02/id', device, null);
-check(true, 'write', 'commands/__ALL__', device, null);
+check(false, 'write', 'commands/PC_02/id', device, null);
+check(false, 'write', 'commands/__ALL__', device, null);
 check(true, 'write', 'commands/PC_01', teacher);
 check(true, 'write', 'update_info', master);
 check(false, 'write', 'update_info', teacher);

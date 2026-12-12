@@ -12,10 +12,19 @@ import urllib.request
 from security import validate_download_url
 
 
+def require_standard_user():
+    # An elevated process must never run a helper or replacement from a user directory.
+    if os.name == 'nt':
+        import ctypes
+        if ctypes.windll.shell32.IsUserAnAdmin():
+            raise RuntimeError('관리자 권한을 해제하고 일반 사용자로 다시 실행해 업데이트하세요.')
+
+
 @contextmanager
 def update_lock(target):
     import msvcrt
 
+    require_standard_user()
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.with_suffix('.update.lock').open('a+b') as lock:
         try:

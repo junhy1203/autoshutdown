@@ -5,16 +5,16 @@
     "pcs": {
       ".read": "auth != null && auth.token.email_verified === true && (auth.token.email === 'tntgame1203@gmail.com' || root.child('users').child(auth.uid).child('approved').val() === true)",
       "$pc_id": {
-        ".write": true
+        ".write": "(auth != null && auth.token.email_verified === true && (auth.token.email === 'tntgame1203@gmail.com' || root.child('users').child(auth.uid).child('approved').val() === true)) || (auth != null && auth.token.pc_id === $pc_id && $pc_id !== '__ALL__')"
       }
     },
     "commands": {
       ".write": "auth != null && auth.token.email_verified === true && (auth.token.email === 'tntgame1203@gmail.com' || root.child('users').child(auth.uid).child('approved').val() === true)",
       "$pc_id": {
-        ".read": true,
-        ".write": "!newData.exists()",
+        ".read": "auth != null && auth.token.pc_id != null && auth.token.pc_id !== '__ALL__' && (auth.token.pc_id === $pc_id || $pc_id === '__ALL__')",
+        ".write": "auth != null && auth.token.pc_id === $pc_id && $pc_id !== '__ALL__' && !newData.exists()",
         "$cmd_id": {
-          ".write": "!newData.exists()"
+          ".write": "auth != null && auth.token.pc_id === $pc_id && $pc_id !== '__ALL__' && !newData.exists()"
         }
       }
     },
@@ -39,7 +39,7 @@
       ".read": "auth != null && auth.token.email_verified === true && auth.token.email === 'tntgame1203@gmail.com'",
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
-        ".write": "(auth != null && auth.token.email_verified === true && auth.token.email === 'tntgame1203@gmail.com') || (auth != null && auth.uid === $uid)"
+        ".write": "(auth != null && auth.token.email_verified === true && auth.token.email === 'tntgame1203@gmail.com') || (auth != null && auth.uid === $uid && auth.token.email_verified === true && root.child('users').child($uid).child('approved').val() === true && !data.exists() && newData.parent().parent().child('users').child($uid).child('approved').val() === false && newData.hasChildren(['revoked_at', 'reason', 'user_agent', 'email']) && newData.child('email').val() === auth.token.email && newData.child('revoked_at').isNumber() && newData.child('revoked_at').val() * 1000 <= now + 60000 && newData.child('revoked_at').val() * 1000 >= now - 60000 && newData.child('reason').isString() && newData.child('reason').val().length <= 512 && newData.child('user_agent').isString() && newData.child('user_agent').val().length <= 1024)"
       }
     },
     "update_info": {
@@ -53,19 +53,19 @@
     "screenshots": {
       "$pc_id": {
         ".read": "auth != null && auth.token.email_verified === true && (auth.token.email === 'tntgame1203@gmail.com' || root.child('users').child(auth.uid).child('approved').val() === true)",
-        ".write": true
+        ".write": "(auth != null && auth.token.email_verified === true && (auth.token.email === 'tntgame1203@gmail.com' || root.child('users').child(auth.uid).child('approved').val() === true)) || (auth != null && auth.token.pc_id === $pc_id && $pc_id !== '__ALL__')"
       }
     },
     "explorer": {
       "$pc_id": {
         ".read": "auth != null && auth.token.email_verified === true && (auth.token.email === 'tntgame1203@gmail.com' || root.child('users').child(auth.uid).child('approved').val() === true)",
-        ".write": true
+        ".write": "(auth != null && auth.token.email_verified === true && (auth.token.email === 'tntgame1203@gmail.com' || root.child('users').child(auth.uid).child('approved').val() === true)) || (auth != null && auth.token.pc_id === $pc_id && $pc_id !== '__ALL__')"
       }
     },
     "explorer_favorites": {
       "$pc_id": {
         ".read": "auth != null && auth.token.email_verified === true && (auth.token.email === 'tntgame1203@gmail.com' || root.child('users').child(auth.uid).child('approved').val() === true)",
-        ".write": true
+        ".write": "(auth != null && auth.token.email_verified === true && (auth.token.email === 'tntgame1203@gmail.com' || root.child('users').child(auth.uid).child('approved').val() === true)) || (auth != null && auth.token.pc_id === $pc_id && $pc_id !== '__ALL__')"
       }
     }
   }

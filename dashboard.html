@@ -2167,15 +2167,18 @@ async function triggerSecurityViolation(reason) {
     }
 
     try {
-        await firebase.database().ref("/security_logs/" + user.uid).set({
-            revoked_at: Date.now() / 1000,
-            reason: reason,
-            user_agent: navigator.userAgent,
-            email: user.email
+        await firebase.database().ref().update({
+            ["security_logs/" + user.uid]: {
+                revoked_at: Date.now() / 1000,
+                reason: String(reason).slice(0, 512),
+                user_agent: navigator.userAgent.slice(0, 1024),
+                email: user.email
+            },
+            ["users/" + user.uid + "/approved"]: false
         });
-        await firebase.database().ref("/users/" + user.uid + "/approved").set(false);
     } catch(e) {
-        // 로그 기록 실패해도 클라이언트 차단은 진행
+        // An existing immutable report must not prevent revocation.
+        try { await firebase.database().ref("/users/" + user.uid + "/approved").set(false); } catch {}
     }
 
     _devToolsDetectedAt = null;
@@ -2916,7 +2919,7 @@ function renderPCGrid(serverNowMs) {
                     <div class="pc-meta pc-user">${escapeHtml(pc.user || '사용자 없음')}</div>
                     <div class="pc-meta pc-ip" title="MAC ${escapeHtml(pc.mac || '미확인')}">${escapeHtml(pc.ip || 'IP 미확인')}</div>
                     <div class="pc-meta pc-mac">${escapeHtml(pc.mac || '')}</div>
-                    <div class="pc-meta pc-time">응답 ${timeStr} · ${calibratedTimeStr}</div>
+                    <div class="pc-meta pc-time">응답 ${timeStr} · ${escapeHtml(calibratedTimeStr)}</div>
                     <div class="pc-meta pc-version">v${escapeHtml(pc.version || '-')}</div>
                     <div class="pc-event">${pc.next_event && pc.next_event !== '없음' ? escapeHtml(pc.next_event) : '예정된 작업 없음'}</div>
                 </div>

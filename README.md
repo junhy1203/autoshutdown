@@ -32,7 +32,19 @@
 3. 관리 대상 PC에서 에이전트를 실행하고, 관리자 계정으로 `dashboard.html`을 통해 접속합니다.
 4. 첫 실제 전원 제어 전에는 테스트 PC에서 권한과 연결 상태를 확인하세요.
 
-소스 검증 명령:
+## 1.1.209 PC 등록 및 전환
+
+기존 PC는 인증 파일을 준비한 뒤 교체하세요. 기존 익명 클라이언트는 새 규칙에서 명령을 받지 못합니다. GitHub Pages 배포는 Firebase 규칙이나 설치 프로그램의 다운로드 대상을 변경하지 않습니다.
+
+1. 신뢰할 수 있는 관리 PC에서만 `python -m pip install firebase-admin requests`를 실행합니다. Firebase 프로젝트 `atss-a1f9e`의 관리자용 Application Default Credentials와 웹 API 키 환경 변수 `SMARTPOWER_FIREBASE_API_KEY`를 설정합니다. 서비스 계정 키는 대상 PC에 복사하지 마세요.
+2. 기존 앱에 표시된 PC 고유 ID를 확인합니다. PC별로 저장소 밖에 읽기 권한을 제한한 빈 폴더를 만든 뒤 `python provision_device.py PC_ID "C:\Private\PC_ID"`를 실행합니다. PC_ID는 실제 ID로 바꾸세요. 기존 계정은 덮어쓰지 않습니다.
+3. 생성한 `device.json`을 해당 PC의 `%ProgramData%\SmartPower\device.json`에 안전하게 전달합니다. 폴더의 쓰기 권한은 관리자와 SYSTEM으로 한정하고, 앱 실행 계정에만 추가로 읽기 권한을 부여합니다. 등록 파일은 PC마다 다르며 비밀번호처럼 보호해야 합니다. 교체·분실 시 Firebase Authentication에서 출력된 UID를 확인해 기존 계정을 폐기합니다. 발급된 ID 토큰은 만료 전까지 유효할 수 있습니다.
+4. 새 중계 서버와 `dist/auto_shutdown.exe`를 테스트 PC부터 적용합니다. WebSocket 접속과 명령 수신을 확인한 후 나머지 PC를 전환합니다. 기존 설치 프로그램은 운영 Firebase의 다운로드 대상을 사용하므로 전환 중에는 새 클라이언트를 직접 배포하세요.
+5. 전환이 끝난 뒤 프로젝트 관리자가 `firebase deploy --only database --project atss-a1f9e`로 규칙을 배포합니다. 개별·전체 명령, 화면 전송, 파일 목록을 확인합니다. 업데이트는 일반 사용자 권한에서 진행합니다.
+
+NEIS 키는 배포 설정에 포함하지 않습니다. 기존에 노출된 키는 발급처에서 폐기하고 필요한 경우 새 키를 로컬 설정에만 입력하세요.
+
+## 소스 검증
 
 ```bash
 python -m unittest discover -s tests -p "test_*.py" -v

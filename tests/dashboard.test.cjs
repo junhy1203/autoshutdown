@@ -43,7 +43,7 @@ const path = require('path');
       await page.evaluate(() => {
         pcs = {
           'PC-01': { hostname: '교실 PC 01', user: '학생', ip: '192.168.0.21', version: '2.0', status: 'online', last_seen_ts: Date.now(), next_event: '오늘 16:30 [시스템 종료]' },
-          'PC-02': { hostname: '<img src=x onerror=alert(1)>', status: 'offline', last_seen_ts: Date.now() - 3600000 }
+          'PC-02': { hostname: '<img src=x onerror=alert(1)>', status: 'offline', last_seen_ts: 0, last_seen: '<img src=x>' }
         };
         setAccessGranted(true);
         _showScreen('dashboard-view');
@@ -51,6 +51,8 @@ const path = require('path');
       });
       assert.equal(await page.locator('#stat-online').textContent(), '1');
       assert.equal(await page.locator('.pc-name img').count(), 0, 'Device names are escaped');
+      assert.equal(await page.locator('.pc-time img').count(), 0);
+      assert.match(await page.locator('#pc-card-PC-02 .pc-time').textContent(), /<img src=x>/);
       assert.equal(await page.locator('#pc-card-PC-02 button:disabled').count(), 6);
       await page.locator('#pc-card-PC-01 [data-action="openConfigModal"]').click();
       assert(await page.locator('#config-modal').isVisible());
