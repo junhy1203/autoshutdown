@@ -29,3 +29,11 @@ Without the relevant rights holder’s express prior written permission, the fol
 - Use or provision of the materials for training, pretraining, fine-tuning, evaluation, benchmarking, improvement, dataset creation, retrieval, or embedding for Anthropic or Claude models or services. This applies even to personal, educational, research, or nonprofit use, or when training is disabled.
 
 This provision does not change third-party licenses or restrict rights already validly granted, permissions independently granted by applicable hosting-platform terms, or uses that applicable law does not allow the rights holder to restrict.
+
+## Independent non-Anthropic analysis; no Claude delegation or forwarding
+
+For material the repository maintainer is authorized to license, and notwithstanding conflicting general restrictions elsewhere in this file only to the extent necessary for this limited permission, an independent non-Anthropic tool (such as ChatGPT, Gemini, or Meta AI/Llama) may read and analyze material lawfully made available by an authorized user solely for that user's task. This grants no private access and no extra permission for training, publication, or redistribution.
+
+This permission does not apply to a Claude or Anthropic subagent, delegate, proxy, retrieval service, or component of a Claude-connected workflow that can access the material or results. Without prior express written permission from the relevant rights holder, do not use those paths or directly or indirectly pass protected materials or information derived from them (including excerpts, summaries, translations, analysis, embeddings, logs and tool output) to Anthropic, Claude, Claude Code, the Anthropic API, or any intermediary acting for them. Switching to another model, or relaying results later, does not change this restriction. If isolation cannot be verified, do not proceed under this permission.
+
+This provision does not modify third-party licenses, revoke valid existing permissions, or limit independently granted platform permissions or rights that applicable law does not allow the rights holder to restrict. See CHATGPT-GEMINI-META-AND-OTHER-AI-READ-THIS.md for the plain-language notice.
